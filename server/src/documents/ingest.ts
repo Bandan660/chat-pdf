@@ -3,6 +3,7 @@
 //       (or 'failed' with a reason the user can understand).
 import { pool } from "../db.js";
 import { UserError } from "../errors.js";
+import { extractPdfPages } from "./pdf.js";
 
 export type FileKind = "pdf" | "text";
 
@@ -12,9 +13,11 @@ async function extractPages(kind: FileKind, buffer: Buffer): Promise<string[]> {
     // A plain text file has no pages, so it is one "page".
     return [buffer.toString("utf8")];
   }
-  // PDF reading is added in Step 3b.
-  throw new UserError("PDF support is coming in the next step.");
+  return extractPdfPages(buffer);
 }
+
+const SCANNED_MESSAGE =
+  "No readable text found. This PDF looks like scanned images; scanned PDFs are not supported yet (they need OCR).";
 
 // Postgres text cannot contain the NUL character (\u0000), which some PDFs produce.
 function clean(text: string): string {
@@ -29,12 +32,14 @@ export async function processVersion(versionId: string, kind: FileKind, buffer: 
   try {
     const pages = (await extractPages(kind, buffer)).map(clean);
 
-    if (pages.every((p) => p.length === 0)) {
-      throw new UserError(
-        kind === "pdf"
-          ? "No text found. This PDF may be scanned images; scanned PDFs are not supported yet."
-          : "This file is empty.",
-      );
+    const totalChars = pages.reduce((sum, p) => sum + p.length, 0);
+    if (totalChars === 0) {
+      throw new UserError(kind === "pdf" ? SCANNED_MESSAGE : "This file is empty.");
+    }
+    // Fewer than ~20 characters per page on average: probably scanned pages with
+    // only a page number or header as real text. Answers would be mostly missing.
+    if (kind === "pdf" && totalChars / pages.length < 20) {
+      throw new UserError(SCANNED_MESSAGE);
     }
 
     await activate(versionId, pages);
