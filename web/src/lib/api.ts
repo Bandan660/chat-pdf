@@ -49,16 +49,25 @@ export type User = { id: string; email: string };
 
 export type DocumentStatus = "processing" | "ready" | "failed";
 
-export type DocumentItem = {
-  id: string;
-  title: string;
-  createdAt: string;
+export type DocumentVersion = {
   versionNumber: number;
   filename: string;
   sizeBytes: number;
   status: DocumentStatus;
   error: string | null;
   pageCount: number | null;
+  createdAt: string;
+};
+
+export type DocumentItem = {
+  id: string;
+  title: string;
+  createdAt: string;
+  /** The version that answers questions (null until the first one is ready). */
+  activeVersionNumber: number | null;
+  pageCount: number | null;
+  /** All versions, newest first. */
+  versions: DocumentVersion[];
 };
 
 export type ChatSource = {

@@ -173,7 +173,7 @@ function AnswerBubble({ message }: { message: ChatMessage }) {
               open === s.number ? "border-blue-600 bg-blue-50 text-blue-700" : "border-zinc-300 text-zinc-600 hover:bg-zinc-50"
             }`}
           >
-            [{s.number}] {s.documentTitle} · p.{s.pageNumber}
+            [{s.number}] {s.documentTitle} · v{s.versionNumber} · p.{s.pageNumber}
           </button>
         ))}
       </div>

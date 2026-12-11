@@ -12,6 +12,8 @@ export default function Home() {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Bumped after a document is deleted: remounts the chat so removed answers disappear.
+  const [chatKey, setChatKey] = useState(0);
 
   useEffect(() => {
     api<{ user: User }>("/auth/me")
@@ -48,8 +50,8 @@ export default function Home() {
       </header>
       {/* Documents on the left, chat on the right (stacked on small screens). */}
       <main className="mx-auto grid max-w-7xl gap-6 p-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-        <Documents />
-        <Chat />
+        <Documents onChanged={() => setChatKey((k) => k + 1)} />
+        <Chat key={chatKey} />
       </main>
     </div>
   );

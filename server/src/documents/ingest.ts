@@ -133,9 +133,14 @@ async function activate(versionId: string, pages: string[], index: Index): Promi
         WHERE id = $1`,
       [versionId, pages.length, EMBEDDING_MODEL],
     );
+    // Only ever move FORWARD: if version 3 finished before version 2, version 2
+    // must not take over when it finishes later. The newest version answers.
     await client.query(
-      `UPDATE documents SET active_version_id = $1
-        WHERE id = (SELECT document_id FROM document_versions WHERE id = $1)`,
+      `UPDATE documents d SET active_version_id = $1
+         FROM document_versions mine
+        WHERE mine.id = $1 AND d.id = mine.document_id
+          AND (d.active_version_id IS NULL OR
+               (SELECT version_number FROM document_versions WHERE id = d.active_version_id) < mine.version_number)`,
       [versionId],
     );
   });

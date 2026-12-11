@@ -1,13 +1,14 @@
 "use client";
-// Upload button + list of the user's documents with their processing status.
+// Upload button + list of the user's documents: status, versions, new version, delete.
 
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
-import { api, apiUpload, ApiError, type DocumentItem } from "@/lib/api";
+import { api, apiUpload, ApiError, type DocumentItem, type DocumentVersion } from "@/lib/api";
 
 const MAX_FILE_MB = 25; // keep in sync with the backend limit
 const ACCEPT = ".pdf,.txt,.md";
 
-export function Documents() {
+/** onChanged: called after a delete, so the chat can reload (quoted answers are removed). */
+export function Documents({ onChanged }: { onChanged?: () => void }) {
   const [docs, setDocs] = useState<DocumentItem[] | null>(null);
   const [uploading, setUploading] = useState(false);
   const [message, setMessage] = useState<{ type: "error" | "info"; text: string } | null>(null);
@@ -27,7 +28,7 @@ export function Documents() {
   }, [load]);
 
   // Polling: while any document is still processing, ask again every 2 seconds.
-  const anyProcessing = docs?.some((d) => d.status === "processing") ?? false;
+  const anyProcessing = docs?.some((d) => d.versions.some((v) => v.status === "processing")) ?? false;
   useEffect(() => {
     if (!anyProcessing) return;
     const timer = setTimeout(load, 2000);
@@ -93,18 +94,7 @@ export function Documents() {
       ) : (
         <ul className="divide-y divide-zinc-200 rounded-lg border border-zinc-200 bg-white">
           {docs.map((d) => (
-            <li key={d.id} className="flex items-center justify-between gap-4 px-4 py-3">
-              <div className="min-w-0">
-                {/* Text from users is shown as plain text: React escapes it, so no XSS. */}
-                <p className="truncate font-medium text-zinc-900">{d.title}</p>
-                <p className="text-xs text-zinc-500">
-                  {d.filename} · {(d.sizeBytes / 1024 / 1024).toFixed(1)} MB
-                  {d.pageCount ? ` · ${d.pageCount} page${d.pageCount > 1 ? "s" : ""}` : ""}
-                </p>
-                {d.status === "failed" && d.error && <p className="mt-1 text-xs text-red-600">{d.error}</p>}
-              </div>
-              <StatusBadge status={d.status} />
-            </li>
+            <DocumentRow key={d.id} doc={d} onMessage={setMessage} onChanged={load} onDeleted={onChanged} />
           ))}
         </ul>
       )}
@@ -112,13 +102,151 @@ export function Documents() {
   );
 }
 
-function StatusBadge({ status }: { status: DocumentItem["status"] }) {
+function DocumentRow({
+  doc,
+  onMessage,
+  onChanged,
+  onDeleted,
+}: {
+  doc: DocumentItem;
+  onMessage: (m: { type: "error" | "info"; text: string } | null) => void;
+  onChanged: () => Promise<void>;
+  onDeleted?: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const latest = doc.versions[0];
+  const active = doc.versions.find((v) => v.versionNumber === doc.activeVersionNumber);
+  const processing = latest?.status === "processing";
+
+  async function onNewVersion(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (file.size > MAX_FILE_MB * 1024 * 1024) {
+      onMessage({ type: "error", text: `"${file.name}" is too large. The limit is ${MAX_FILE_MB} MB.` });
+      return;
+    }
+    setBusy(true);
+    onMessage(null);
+    try {
+      const r = await apiUpload<{ document: { versionNumber: number } }>(`/documents/${doc.id}/versions`, file);
+      onMessage({ type: "info", text: `Version ${r.document.versionNumber} of "${doc.title}" uploaded. Reading it now…` });
+      await onChanged();
+    } catch (err) {
+      onMessage({ type: "error", text: err instanceof ApiError ? err.message : "Upload failed." });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onDelete() {
+    const ok = confirm(
+      `Delete "${doc.title}"?\n\nThis permanently removes all its versions, its search data, and any chat answers that quoted it. This cannot be undone.`,
+    );
+    if (!ok) return;
+    setBusy(true);
+    onMessage(null);
+    try {
+      const r = await api<{ answersRemoved: number }>(`/documents/${doc.id}`, { method: "DELETE" });
+      const extra = r.answersRemoved ? ` ${r.answersRemoved} chat answer(s) that quoted it were removed.` : "";
+      onMessage({ type: "info", text: `"${doc.title}" was deleted.${extra}` });
+      await onChanged();
+      onDeleted?.();
+    } catch (err) {
+      onMessage({ type: "error", text: err instanceof ApiError ? err.message : "Could not delete." });
+      setBusy(false);
+    }
+  }
+
+  return (
+    <li className="space-y-2 px-4 py-3">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          {/* Text from users is shown as plain text: React escapes it, so no XSS. */}
+          <p className="truncate font-medium text-zinc-900">{doc.title}</p>
+          {active && (
+            <p className="text-xs text-zinc-500">
+              v{active.versionNumber} · {active.filename} · {formatSize(active.sizeBytes)}
+              {active.pageCount ? ` · ${active.pageCount} page${active.pageCount > 1 ? "s" : ""}` : ""}
+            </p>
+          )}
+          {latest && latest !== active && <LatestNote latest={latest} activeNumber={active?.versionNumber} />}
+        </div>
+        <StatusBadge status={active ? (processing ? "updating" : "ready") : latest?.status ?? "failed"} />
+      </div>
+
+      <div className="flex items-center gap-3 text-xs">
+        <button
+          onClick={() => inputRef.current?.click()}
+          disabled={busy || processing}
+          className="rounded border border-zinc-300 px-2 py-1 text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+        >
+          Upload new version
+        </button>
+        <input ref={inputRef} type="file" accept={ACCEPT} onChange={onNewVersion} className="hidden" />
+        <button
+          onClick={onDelete}
+          disabled={busy}
+          className="rounded border border-red-200 px-2 py-1 text-red-700 hover:bg-red-50 disabled:opacity-50"
+        >
+          Delete
+        </button>
+        {doc.versions.length > 1 && (
+          <details className="text-zinc-500">
+            <summary className="cursor-pointer">History ({doc.versions.length} versions)</summary>
+            <ul className="mt-1 space-y-0.5">
+              {doc.versions.map((v) => (
+                <li key={v.versionNumber}>
+                  v{v.versionNumber} · {v.filename} · {new Date(v.createdAt).toLocaleString()} ·{" "}
+                  {v.versionNumber === doc.activeVersionNumber ? (
+                    <span className="font-medium text-green-700">active</span>
+                  ) : v.status === "ready" ? (
+                    "replaced"
+                  ) : (
+                    v.status
+                  )}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </div>
+    </li>
+  );
+}
+
+/** Explains a newer version that is not (yet) the active one. */
+function LatestNote({ latest, activeNumber }: { latest: DocumentVersion; activeNumber?: number }) {
+  const still = activeNumber ? ` Version ${activeNumber} still answers questions.` : "";
+  if (latest.status === "processing") {
+    return <p className="mt-1 text-xs text-amber-700">Reading version {latest.versionNumber}…{still}</p>;
+  }
+  if (latest.status === "failed") {
+    return (
+      <p className="mt-1 text-xs text-red-600">
+        {activeNumber ? `Version ${latest.versionNumber} failed: ` : ""}
+        {latest.error}
+        {still}
+      </p>
+    );
+  }
+  return null;
+}
+
+function formatSize(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function StatusBadge({ status }: { status: "processing" | "ready" | "failed" | "updating" }) {
   const styles = {
     processing: "bg-amber-50 text-amber-700",
+    updating: "bg-amber-50 text-amber-700",
     ready: "bg-green-50 text-green-700",
     failed: "bg-red-50 text-red-700",
   };
-  const labels = { processing: "Processing…", ready: "Ready", failed: "Failed" };
+  const labels = { processing: "Processing…", updating: "Updating…", ready: "Ready", failed: "Failed" };
   return (
     <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium ${styles[status]}`}>
       {labels[status]}

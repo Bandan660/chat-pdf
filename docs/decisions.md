@@ -63,3 +63,26 @@
 - **Per-user limit of 8 questions a minute:** the free AI quota is shared by all users.
 - **Not built: follow-up questions that depend on earlier turns** ("and in 2024?"). Each question is searched on its own. Rewriting follow-ups into full questions needs a second AI call per question, which halves the free quota.
 - Checks: `npm run check:answers -w server` (8 real questions, including injection and not-in-document traps) and unit tests for the citation and prompt logic.
+
+## Versions
+- **A document has versions; exactly one is active** (`documents.active_version_id`), and only it is searched. "Upload new version" adds version N+1 to the same document.
+- **The old version keeps answering until the new one is fully ready.** The switch happens in the same transaction that saves the new chunks, so there is never a moment with no answers, or answers from a mix of versions.
+- **A failed new version never replaces the working one.** The list shows "Version 3 failed: …, version 2 still answers questions."
+- **Activation only moves forward:** a version becomes active only if its number is higher than the current active one. Without this, if v3 finished before v2, v2 would take over later and the older file would answer. Also, a new version cannot be uploaded while another is still processing (409; the document row is locked while checking).
+- **Old versions are kept but never searched**, so the history can show them. Trade-off: they use storage until the document is deleted. Not built: deleting a single old version, or switching back to one.
+- **Uploading the same file as an existing version is refused** (SHA-256 match): "This file is the same as version 2."
+- **Citations show the version** ("handbook · v2 · p.2"). The document keeps the name of its first file, so without the version number an answer from the 2025 file looked like it came from "handbook-2024". Found by looking at the real screen, not by the API tests.
+
+## Delete
+- **One transaction:** (1) chat answers that cited the document have their text replaced with "This answer was removed because a document it quoted was deleted." (the answer text itself contained the document's content, not only the excerpts); (2) the document row is deleted, which cascades to all versions, pages, chunks (with their embeddings) and saved citation excerpts.
+- **The original file was never stored**, so there is no file to forget.
+- **The user's own questions are kept**, so the conversation still makes sense; only the content derived from the document goes.
+- **Verified by `npm run check:lifecycle -w server`:** after delete, zero rows remain in any table for that document, chat answers contain neither the document's numbers nor excerpts, and the same question becomes unanswerable.
+- **Limits, stated honestly:** Postgres frees deleted rows physically later (autovacuum), and Neon keeps a short point-in-time-restore history, so bytes can live in backups for that window. A full guarantee would need per-user encryption keys that are destroyed on delete ("crypto-shredding"). Not built.
+
+## Privacy
+- **Every query on user data filters by the logged-in user** (reviewed one by one in Step 8). Routes that take a document id first check that the user owns it, and answer **404, not 403**, so other users' ids cannot even be confirmed to exist. Malformed ids are a 404, not a server error.
+- **Internal processing** (ingest, reindex) uses only version ids the server itself created after an ownership check; no id from the browser reaches it.
+- **Search filters by user on both the chunk and its document**: two independent checks.
+- Not built: Postgres Row-Level Security as an extra safety net under the app's own filters.
+- **Biggest privacy risk: the AI provider.** Chunks of users' documents are sent to Google's Gemini API to embed them and to answer questions. On the **free tier**, Google's terms allow it to use that content to improve its products, which can include human review. Fine for a demo with sample files; for real private documents, use a paid tier, where Google's terms say it does not use the data that way.

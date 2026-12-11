@@ -14,6 +14,7 @@
     "reindex": "tsx scripts/reindex.ts",
     "check:retrieval": "tsx scripts/check-retrieval.ts",
     "check:answers": "tsx scripts/check-answers.ts",
+    "check:lifecycle": "tsx scripts/check-lifecycle.ts",
     "test": "tsx --test src/**/*.test.ts"
   },
   "dependencies": {
