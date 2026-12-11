@@ -42,3 +42,11 @@
 - **No approximate vector index (HNSW/IVFFlat) yet.** Every search first narrows to one user's chunks, then compares exactly. That gives perfect recall and takes milliseconds at the scale of one user's documents. Approximate indexes combined with a per-user filter can silently drop results. Revisit if one user has hundreds of thousands of chunks.
 - **Lesson from the demo (`npm run embed:demo -w server`):** an unrelated question ("capital of France?") still scores ~0.5 against handbook chunks. Search always returns a "best" match, so answering needs its own evidence check (Step 7).
 - **Risk:** free-tier quotas are per minute and per day. A very long PDF (hundreds of chunks) is slow to index and may hit the daily cap. Not load-tested, to save quota; retries handle short bursts.
+
+## Retrieval
+- **Hybrid search:** meaning search (pgvector, cosine distance) and keyword search (Postgres full-text, `english` stemming) each pick their top 20 chunks, merged with **Reciprocal Rank Fusion** (score = Σ 1/(60 + rank)). Meaning search catches synonyms ("sick days" → "Sick leave"); keyword search catches exact codes, names and phrases that embeddings blur. RRF merges by rank, so we never compare a cosine score with a keyword score on a different scale.
+- **Keyword query uses OR between words** (`sick | day`), not AND: a full question rarely contains only words found in one chunk. Ranking still favours chunks with more of the words.
+- **Privacy and "active version only" are enforced in the search SQL itself**: chunks are joined to `documents.active_version_id` and filtered by the logged-in `user_id` (on both chunk and document). A caller cannot forget them, and the AI never sees anything else. Filtering by document ids is allowed, but still inside the user's own documents.
+- **Old versions' chunks are kept** but never searched (needed later for version history); deleting a document removes all of them.
+- **Trade-off: `english` text search** stems English only. Other languages still work through meaning search, but their keyword matching is exact-word only.
+- Proved with real data by `npm run check:retrieval -w server` (two users, two versions; cleans up after itself).

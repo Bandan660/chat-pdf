@@ -12,6 +12,7 @@
     "samples": "tsx scripts/make-samples.ts",
     "embed:demo": "tsx scripts/embed-demo.ts",
     "reindex": "tsx scripts/reindex.ts",
+    "check:retrieval": "tsx scripts/check-retrieval.ts",
     "test": "tsx --test src/**/*.test.ts"
   },
   "dependencies": {
