@@ -1,38 +1,53 @@
 "use client";
-// "use client" = this component runs in the BROWSER, so it can use state and effects.
+// Home page. Only for logged-in users: it asks the backend "who am I?"
+// and sends visitors without a valid session to the login page.
 
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-
-// Address of our backend. NEXT_PUBLIC_ variables are visible in the browser,
-// so only non-secret values (like this URL) may ever use that prefix.
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
-
-type Health = { status: string; time: string };
+import { api, ApiError, type User } from "@/lib/api";
 
 export default function Home() {
-  const [health, setHealth] = useState<Health | null>(null);
+  const router = useRouter();
+  const [user, setUser] = useState<User | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Runs once when the page opens: the frontend sends an HTTP request to the backend.
   useEffect(() => {
-    fetch(`${API_URL}/api/health`)
-      .then((res) => res.json() as Promise<Health>)
-      .then(setHealth)
-      .catch(() => setError("Cannot reach the backend. Is the server running?"));
-  }, []);
+    api<{ user: User }>("/auth/me")
+      .then((data) => setUser(data.user))
+      .catch((err) => {
+        if (err instanceof ApiError && err.status === 401) router.replace("/login");
+        else setError(err instanceof ApiError ? err.message : "Something went wrong.");
+      });
+  }, [router]);
+
+  async function logout() {
+    await api("/auth/logout", { method: "POST" }).catch(() => {});
+    router.replace("/login");
+  }
+
+  if (error) {
+    return <p className="p-8 text-red-700">{error}</p>;
+  }
+  if (!user) {
+    // Show nothing private until the backend has confirmed who this is.
+    return <p className="p-8 text-zinc-500">Loading…</p>;
+  }
 
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center gap-4 bg-zinc-50 p-8">
-      <h1 className="text-3xl font-semibold text-zinc-900">Chat With Your Documents</h1>
-      <div className="rounded-lg border border-zinc-200 bg-white px-6 py-4 text-sm shadow-sm">
-        {error && <p className="text-red-600">{error}</p>}
-        {!error && !health && <p className="text-zinc-500">Checking backend…</p>}
-        {health && (
-          <p className="text-green-700">
-            Backend says: <b>{health.status}</b> at {new Date(health.time).toLocaleTimeString()}
-          </p>
-        )}
-      </div>
-    </main>
+    <div className="min-h-screen bg-zinc-50">
+      <header className="flex items-center justify-between border-b border-zinc-200 bg-white px-6 py-3">
+        <span className="font-semibold text-zinc-900">Chat With Your Documents</span>
+        <div className="flex items-center gap-4 text-sm">
+          <span className="text-zinc-600">{user.email}</span>
+          <button onClick={logout} className="rounded-md border border-zinc-300 px-3 py-1 hover:bg-zinc-100">
+            Log out
+          </button>
+        </div>
+      </header>
+      <main className="mx-auto max-w-3xl p-8">
+        <h1 className="text-2xl font-semibold text-zinc-900">Your documents</h1>
+        <p className="mt-2 text-zinc-600">Uploading comes in the next step.</p>
+      </main>
+    </div>
   );
 }

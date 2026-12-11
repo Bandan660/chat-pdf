@@ -28,10 +28,14 @@ const credentialsSchema = z.object({
     .max(200, "Password is too long."),
 });
 
-// At most 20 auth attempts per 15 minutes per IP address: slows down password guessing.
+// At most 10 attempts per 15 minutes PER EMAIL: stops password guessing on any account.
+// Why not per IP? Requests reach us through the Next.js proxy, so every user appears
+// to come from the same IP (we tested this): an IP limit would be shared by everyone.
+// Trade-off: someone could lock a known email out for 15 minutes by failing on purpose.
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  limit: 20,
+  limit: 10,
+  keyGenerator: (req) => String(req.body?.email ?? "").trim().toLowerCase(),
   standardHeaders: "draft-8",
   legacyHeaders: false,
   message: { error: "Too many attempts. Please wait a few minutes and try again." },
