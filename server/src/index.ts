@@ -1,15 +1,11 @@
 // Backend entry point: the "kitchen" of our app.
-import path from "node:path";
-import dotenv from "dotenv";
 import express from "express";
 import cors from "cors";
-
-// Load secrets from the .env file in the project root (two folders up from src/).
-dotenv.config({ path: path.resolve(import.meta.dirname, "../../.env") });
+import { config } from "./config.js"; // loads .env and checks required settings
 
 const app = express();
-const PORT = Number(process.env.PORT ?? 4000);
-const WEB_ORIGIN = process.env.WEB_ORIGIN ?? "http://localhost:3000";
+const PORT = config.port;
+const WEB_ORIGIN = config.webOrigin;
 
 // CORS: browsers block requests to a different address unless the server allows it.
 // We allow ONLY our own frontend, not every website on the internet.
