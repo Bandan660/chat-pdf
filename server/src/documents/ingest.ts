@@ -4,6 +4,7 @@
 import { pool } from "../db.js";
 import { UserError } from "../errors.js";
 import { extractPdfPages } from "./pdf.js";
+import { chunkPages, type Chunk } from "./chunk.js";
 
 export type FileKind = "pdf" | "text";
 
@@ -42,7 +43,8 @@ export async function processVersion(versionId: string, kind: FileKind, buffer: 
       throw new UserError(SCANNED_MESSAGE);
     }
 
-    await activate(versionId, pages);
+    const chunks = chunkPages(pages);
+    await activate(versionId, pages, chunks);
   } catch (err) {
     const message = err instanceof UserError ? err.message : "We could not read this file.";
     if (!(err instanceof UserError)) console.error(`Processing version ${versionId} failed:`, err);
@@ -58,7 +60,7 @@ export async function processVersion(versionId: string, kind: FileKind, buffer: 
  * nobody can ever see a version that is "ready" but missing pages, or answers
  * coming from a mix of old and new versions.
  */
-async function activate(versionId: string, pages: string[]): Promise<void> {
+async function activate(versionId: string, pages: string[], chunks: Chunk[]): Promise<void> {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -67,6 +69,24 @@ async function activate(versionId: string, pages: string[]): Promise<void> {
       `INSERT INTO pages (version_id, page_number, text)
        SELECT $1, n, t FROM unnest($2::int[], $3::text[]) AS p(n, t)`,
       [versionId, pages.map((_, i) => i + 1), pages],
+    );
+    // The chunks that search will use. user_id is copied from the version so
+    // every search query can filter by owner directly.
+    await client.query(
+      `INSERT INTO chunks (version_id, user_id, page_number, chunk_index, heading, kind, content)
+       SELECT $1, v.user_id, c.page, c.idx, c.heading, c.kind, c.content
+         FROM document_versions v,
+              unnest($2::int[], $3::int[], $4::text[], $5::text[], $6::text[])
+                AS c(page, idx, heading, kind, content)
+        WHERE v.id = $1`,
+      [
+        versionId,
+        chunks.map((c) => c.pageNumber),
+        chunks.map((_, i) => i),
+        chunks.map((c) => c.heading),
+        chunks.map((c) => c.kind),
+        chunks.map((c) => c.content),
+      ],
     );
     await client.query(
       `UPDATE document_versions

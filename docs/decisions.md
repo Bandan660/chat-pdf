@@ -22,3 +22,12 @@
 ## Security
 - **Login rate limit per email** (10 attempts per 15 minutes), not per IP: behind the proxy all requests share one IP (see `ai-mistakes.md`). Trade-off: someone can lock a known email out for 15 minutes.
 - **Signup reveals whether an email is registered** ("already exists"). Accepted for usability; slowed by the rate limit.
+
+## Chunking
+- **About 1,200 characters per chunk (~200 words), 200 characters of overlap** between prose chunks: big enough to keep context, small enough that one chunk is about one topic.
+- **Structure-aware splitting:** cut at paragraphs first, then sentences, then words, then characters (for text without spaces, such as Chinese or Japanese).
+- **Tables are split only between rows, and the header row is repeated in every part**, so numbers never lose their column names. No overlap after tables (the repeated header does that job).
+- **Chunks never cross pages**, so the page number in a citation is always exact. Trade-off: a paragraph that runs across a page break is split into two chunks.
+- **Each chunk keeps the heading it sits under**, carried across pages, so a table of numbers still has a topic for search.
+- **Headings in PDFs are found by font size:** a single line at 1.2× or more of the document's most common text size becomes `## Heading`. Headings in the same font as the body (bold only) are missed. "Page N" footers are dropped.
+- Unit tests: `npm test -w server` (10 tests covering the rules above).

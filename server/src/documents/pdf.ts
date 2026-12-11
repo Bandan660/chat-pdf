@@ -51,14 +51,18 @@ export async function extractPdfPages(buffer: Buffer): Promise<string[]> {
       throw new UserError(`This PDF has ${doc.numPages} pages. The limit is ${MAX_PDF_PAGES}.`);
     }
 
-    const pages: string[] = [];
+    // Pass 1: rebuild the lines of every page.
+    const pageLines: Line[][] = [];
     for (let n = 1; n <= doc.numPages; n++) {
       const page = await doc.getPage(n);
       const content = await page.getTextContent();
-      pages.push(piecesToText(toPieces(content.items)));
+      pageLines.push(piecesToLines(toPieces(content.items)));
       page.cleanup(); // free memory page by page: long PDFs would otherwise pile up
     }
-    return pages;
+    // Pass 2: the normal text size of the whole document tells us which lines
+    // are headings (clearly bigger), then each page is written out as text.
+    const bodySize = mostCommonSize(pageLines.flat());
+    return pageLines.map((lines) => linesToText(lines, bodySize));
   } finally {
     // Frees all memory for this PDF (in pdf.js v6 destroy() is on the loading task).
     await loadingTask.destroy();
@@ -79,34 +83,32 @@ function toPieces(items: unknown[]): Piece[] {
   return pieces;
 }
 
-/** Rebuilds lines, table rows and paragraphs from positioned pieces. */
-function piecesToText(pieces: Piece[]): string {
-  if (pieces.length === 0) return "";
+/** One rebuilt line: its cells (2+ cells = a table row), position and font size. */
+type Line = { cells: string[]; y: number; size: number; chars: number };
 
+/** Steps 1 and 2: positioned pieces → lines, with table columns found. */
+function piecesToLines(pieces: Piece[]): Line[] {
   // 1) LINES: sort top to bottom (PDF y grows UPWARDS), then group pieces whose
   //    y is within half a font size of each other: they sit on the same line.
   const sorted = [...pieces].sort((a, b) => b.y - a.y || a.x - b.x);
-  const lines: Piece[][] = [];
+  const groups: Piece[][] = [];
   for (const p of sorted) {
-    const line = lines[lines.length - 1];
-    if (line && Math.abs(line[0].y - p.y) <= Math.max(line[0].size, p.size) * 0.5) {
-      line.push(p);
+    const group = groups[groups.length - 1];
+    if (group && Math.abs(group[0].y - p.y) <= Math.max(group[0].size, p.size) * 0.5) {
+      group.push(p);
     } else {
-      lines.push([p]);
+      groups.push([p]);
     }
   }
 
   // 2) COLUMNS: inside a line, go left to right. A gap wider than ~1.5 font sizes
   //    is not a normal space between words: it is a jump to the next table column.
-  const out: string[] = [];
-  let prevY: number | null = null;
-  let prevSize = 10;
-  for (const line of lines) {
-    line.sort((a, b) => a.x - b.x);
-    const cells: string[] = [line[0].text];
-    for (let i = 1; i < line.length; i++) {
-      const prev = line[i - 1];
-      const cur = line[i];
+  return groups.map((group) => {
+    group.sort((a, b) => a.x - b.x);
+    const cells: string[] = [group[0].text];
+    for (let i = 1; i < group.length; i++) {
+      const prev = group[i - 1];
+      const cur = group[i];
       const gap = cur.x - (prev.x + prev.width);
       if (gap > cur.size * 1.5) {
         cells.push(cur.text); // new column
@@ -116,23 +118,65 @@ function piecesToText(pieces: Piece[]): string {
       }
     }
     const tidy = cells.map((s) => s.replace(/\s+/g, " ").trim()).filter(Boolean);
+    return {
+      cells: tidy,
+      y: group[0].y,
+      size: Math.max(...group.map((p) => p.size)),
+      chars: tidy.join("").length,
+    };
+  });
+}
 
-    // Lines with 2+ columns are written as table rows: | Leave type | Days |
-    const isRow = tidy.length >= 2;
-    const text = isRow ? `| ${tidy.join(" | ")} |` : tidy.join(" ");
+/** The font size used for most of the text (counted by characters) = body text. */
+function mostCommonSize(lines: Line[]): number {
+  const charsBySize = new Map<number, number>();
+  for (const l of lines) {
+    const size = Math.round(l.size * 2) / 2; // group 10.98 and 11.02 together
+    charsBySize.set(size, (charsBySize.get(size) ?? 0) + l.chars);
+  }
+  let best = 10;
+  let bestChars = -1;
+  for (const [size, chars] of charsBySize) {
+    if (chars > bestChars) [best, bestChars] = [size, chars];
+  }
+  return best;
+}
 
-    // 3) PARAGRAPHS: a vertical jump bigger than ~1.8 line heights = new paragraph,
-    //    except between two table rows: tall rows must not split a table apart.
-    const y = line[0].y;
+/** Step 3: lines → page text with paragraphs, headings (## ...) and table rows. */
+function linesToText(lines: Line[], bodySize: number): string {
+  const out: string[] = [];
+  let prev: Line | null = null;
+
+  for (const line of lines) {
+    if (line.cells.length === 0) continue;
+    const isRow = line.cells.length >= 2;
+    // HEADINGS: a single short line in a font clearly bigger than the body text.
+    const isHeading = !isRow && line.size >= bodySize * 1.2 && line.chars <= 150;
     const prevWasRow = out.length > 0 && out[out.length - 1].startsWith("| ");
-    if (prevY !== null && prevY - y > prevSize * 1.8 && !(isRow && prevWasRow)) out.push("");
-    prevY = y;
-    prevSize = line[0].size;
+    const prevWasHeading = out.length > 0 && out[out.length - 1].startsWith("## ");
+
+    // A heading that wraps onto a second line continues the same heading.
+    if (isHeading && prevWasHeading && prev && Math.abs(prev.size - line.size) < 1) {
+      out[out.length - 1] += ` ${line.cells[0]}`;
+      prev = line;
+      continue;
+    }
+
+    // PARAGRAPHS: a vertical jump bigger than ~1.8 line heights = new paragraph,
+    // except between two table rows (tall rows must not split a table apart).
+    // Headings always get a blank line before them; text after a heading starts fresh.
+    const bigGap = prev !== null && prev.y - line.y > prev.size * 1.8;
+    if (out.length > 0 && (isHeading || prevWasHeading || (bigGap && !(isRow && prevWasRow)))) {
+      if (out[out.length - 1] !== "") out.push("");
+    }
 
     // Known limitation: a table cell that wraps onto several lines is not rebuilt
     // as one cell (its label can land between the wrapped lines). The text is kept,
     // just not in table form. Upgrade path: send table pages to a vision model.
-    out.push(text);
+    if (isRow) out.push(`| ${line.cells.join(" | ")} |`);
+    else if (isHeading) out.push(`## ${line.cells[0]}`);
+    else out.push(line.cells.join(" "));
+    prev = line;
   }
   return out.join("\n");
 }
