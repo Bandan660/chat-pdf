@@ -32,7 +32,7 @@ async function migrate() {
       await client.query("INSERT INTO schema_migrations (name) VALUES ($1)", [file]);
       await client.query("COMMIT");
       console.log(`applied  ${file}`);
-    } catch (err) {
+    } catch (err) { 
       await client.query("ROLLBACK");
       throw new Error(`Migration ${file} failed: ${(err as Error).message}`);
     } finally {
