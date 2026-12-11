@@ -19,5 +19,9 @@ export const config = {
   webOrigin: process.env.WEB_ORIGIN ?? "http://localhost:3000",
   databaseUrl: required("DATABASE_URL"),
   geminiApiKey: required("GEMINI_API_KEY"),
+  // Answers: the main model, and a second one used if the main one is busy or down.
+  // flash-lite passed the same answer checks as flash at ~4x the speed (docs/decisions.md).
+  chatModel: process.env.GEMINI_CHAT_MODEL ?? "gemini-3.5-flash-lite",
+  chatFallbackModel: process.env.GEMINI_CHAT_FALLBACK_MODEL ?? "gemini-3.5-flash",
   isProduction: process.env.NODE_ENV === "production",
 };

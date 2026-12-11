@@ -13,6 +13,7 @@
     "embed:demo": "tsx scripts/embed-demo.ts",
     "reindex": "tsx scripts/reindex.ts",
     "check:retrieval": "tsx scripts/check-retrieval.ts",
+    "check:answers": "tsx scripts/check-answers.ts",
     "test": "tsx --test src/**/*.test.ts"
   },
   "dependencies": {

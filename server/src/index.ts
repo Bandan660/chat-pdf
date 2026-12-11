@@ -5,6 +5,7 @@ import cookieParser from "cookie-parser";
 import { config } from "./config.js"; // loads .env and checks required settings
 import { authRouter } from "./auth/routes.js";
 import { documentsRouter } from "./documents/routes.js";
+import { chatRouter } from "./chat/routes.js";
 import { recoverInterruptedProcessing } from "./documents/ingest.js";
 import { UserError } from "./errors.js";
 
@@ -34,6 +35,7 @@ app.use("/api/auth", authRouter);
 
 // Upload and list documents (every route inside requires login).
 app.use("/api/documents", documentsRouter);
+app.use("/api/chat", chatRouter);
 
 // Unknown API route.
 app.use("/api", (_req, res) => {

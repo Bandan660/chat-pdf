@@ -17,3 +17,11 @@ A running log, written as it happens. Each entry: what the AI suggested, how it 
 - **How it was caught:** the Step 3 upload tests included an over-limit (26 MB) file, which should have returned our clear 413 message but returned a 500. Bisecting with 5, 9, 11 and 20 MB files through the proxy (202, 202, 500, 500), against 26 MB sent straight to the backend (a correct 413), pinned the cut at 10 MB in the proxy.
 - **Fix:** set `experimental.proxyClientMaxBodySize: "30mb"` (above the backend's 25 MB limit, so the backend's clear message gets through), and check the file size in the browser before uploading. Re-tested: 11 MB and 20 MB upload fine; 26 MB returns "File is too large. The limit is 25 MB."
 - **Lesson:** "the docs suggest it won't happen" is a guess. Test the boundary: one file just under the limit and one just over.
+
+## 3. Outdated model names (caught before any code used them)
+
+- **What the AI planned:** to answer questions with `gemini-2.5-flash`, the model it knew as Gemini's standard free-tier choice.
+- **Why that was wrong:** by the time of this project that model was closed to new API keys: it returns `404 "no longer available to new users"`. The AI's knowledge of which models exist (and which are free) was out of date.
+- **How it was caught:** before writing the answer code, we listed the models the key can see and sent one tiny real request to each candidate. Both 2.5 models returned 404; `gemini-3.5-flash` and `gemini-3.5-flash-lite` worked.
+- **Fix:** model names now live in config (`GEMINI_CHAT_MODEL`, `GEMINI_CHAT_FALLBACK_MODEL` in `.env`) with tested defaults, and a second model takes over automatically if the first is busy or down.
+- **Lesson:** an AI's knowledge of fast-moving external APIs (model names, prices, free limits) is a guess. Probe the real API first, and keep such names out of the code.
