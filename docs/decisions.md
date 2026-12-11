@@ -31,3 +31,14 @@
 - **Each chunk keeps the heading it sits under**, carried across pages, so a table of numbers still has a topic for search.
 - **Headings in PDFs are found by font size:** a single line at 1.2× or more of the document's most common text size becomes `## Heading`. Headings in the same font as the body (bold only) are missed. "Page N" footers are dropped.
 - Unit tests: `npm test -w server` (10 tests covering the rules above).
+
+## Embeddings
+- **Model: Gemini `gemini-embedding-001` at 768 dimensions** (free tier; the model's full size is 3072). 768 keeps storage and comparisons 4× cheaper with little quality loss. Vectors are normalized to length 1 ourselves (Google only pre-normalizes the 3072 version).
+- **Documents and questions are embedded differently** (`RETRIEVAL_DOCUMENT` vs `RETRIEVAL_QUERY`), which the model supports for better question → passage matching.
+- **Each chunk is embedded with its context:** `Document: <title> / Section: <heading>` + content. A table chunk of bare numbers then still "means" leave or expenses. The stored chunk text is unchanged.
+- **Embedding runs before the database transaction**, not inside it: it is slow network work, and a long-open transaction would hold locks. If the AI service fails after retries, the version is marked failed with a "try again later" message, and nothing half-indexed is saved.
+- **Retries:** 429 (free-tier rate limit) and 5xx are retried up to 6 times, waiting as long as Google's `retryDelay` says, otherwise with exponential backoff. Other errors (bad key) fail at once.
+- **The model name is stored per version** (`embedding_model`). Vectors from different models can never be compared, so `npm run reindex -w server` re-embeds any version made by another model, from the stored page text.
+- **No approximate vector index (HNSW/IVFFlat) yet.** Every search first narrows to one user's chunks, then compares exactly. That gives perfect recall and takes milliseconds at the scale of one user's documents. Approximate indexes combined with a per-user filter can silently drop results. Revisit if one user has hundreds of thousands of chunks.
+- **Lesson from the demo (`npm run embed:demo -w server`):** an unrelated question ("capital of France?") still scores ~0.5 against handbook chunks. Search always returns a "best" match, so answering needs its own evidence check (Step 7).
+- **Risk:** free-tier quotas are per minute and per day. A very long PDF (hundreds of chunks) is slow to index and may hit the daily cap. Not load-tested, to save quota; retries handle short bursts.

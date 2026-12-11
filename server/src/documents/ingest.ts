@@ -1,10 +1,13 @@
-// Ingestion: turns an uploaded file into stored page text, in the background.
-// Flow: upload saved as 'processing' → extract pages → save + activate → 'ready'
+// Ingestion: turns an uploaded file into searchable chunks, in the background.
+// Flow: upload saved as 'processing' → extract pages → chunk → embed
+//       → save + activate in one transaction → 'ready'
 //       (or 'failed' with a reason the user can understand).
+import type pg from "pg";
 import { pool } from "../db.js";
 import { UserError } from "../errors.js";
 import { extractPdfPages } from "./pdf.js";
 import { chunkPages, type Chunk } from "./chunk.js";
+import { embedDocuments, toPgVector, EMBEDDING_MODEL } from "../ai/embeddings.js";
 
 export type FileKind = "pdf" | "text";
 
@@ -19,6 +22,8 @@ async function extractPages(kind: FileKind, buffer: Buffer): Promise<string[]> {
 
 const SCANNED_MESSAGE =
   "No readable text found. This PDF looks like scanned images; scanned PDFs are not supported yet (they need OCR).";
+const EMBEDDING_FAILED_MESSAGE =
+  "The AI service is busy or unavailable, so this file could not be indexed. Please try again in a few minutes.";
 
 // Postgres text cannot contain the NUL character (\u0000), which some PDFs produce.
 function clean(text: string): string {
@@ -43,8 +48,8 @@ export async function processVersion(versionId: string, kind: FileKind, buffer: 
       throw new UserError(SCANNED_MESSAGE);
     }
 
-    const chunks = chunkPages(pages);
-    await activate(versionId, pages, chunks);
+    const index = await buildIndex(versionId, pages);
+    await activate(versionId, pages, index);
   } catch (err) {
     const message = err instanceof UserError ? err.message : "We could not read this file.";
     if (!(err instanceof UserError)) console.error(`Processing version ${versionId} failed:`, err);
@@ -55,50 +60,114 @@ export async function processVersion(versionId: string, kind: FileKind, buffer: 
   }
 }
 
-/**
- * Saves the pages and makes this version the one search uses, in ONE transaction:
- * nobody can ever see a version that is "ready" but missing pages, or answers
- * coming from a mix of old and new versions.
- */
-async function activate(versionId: string, pages: string[], chunks: Chunk[]): Promise<void> {
-  const client = await pool.connect();
+type Index = { chunks: Chunk[]; vectors: number[][] };
+
+/** Chunks the pages and embeds every chunk. Slow (network), so it runs before any transaction. */
+async function buildIndex(versionId: string, pages: string[]): Promise<Index> {
+  const chunks = chunkPages(pages);
+  const { rows } = await pool.query(
+    `SELECT d.title FROM documents d JOIN document_versions v ON v.document_id = d.id WHERE v.id = $1`,
+    [versionId],
+  );
+  const title: string = rows[0]?.title ?? "";
   try {
-    await client.query("BEGIN");
+    const vectors = await embedDocuments(chunks.map((c) => embeddingText(title, c)));
+    return { chunks, vectors };
+  } catch (err) {
+    console.error(`Embedding version ${versionId} failed:`, err);
+    throw new UserError(EMBEDDING_FAILED_MESSAGE);
+  }
+}
+
+/**
+ * What we send to the embedding model: the chunk plus its context. A table chunk
+ * that only says "| Sick leave | 12 |" means more when the model also sees
+ * "Document: Handbook 2025 / Section: Leave entitlements". The stored chunk
+ * content stays unchanged; this is only for the embedding.
+ */
+export function embeddingText(title: string, chunk: Chunk): string {
+  const lines = [`Document: ${title}`];
+  if (chunk.heading) lines.push(`Section: ${chunk.heading}`);
+  return `${lines.join("\n")}\n\n${chunk.content}`;
+}
+
+async function insertChunks(client: pg.PoolClient, versionId: string, { chunks, vectors }: Index) {
+  // user_id is copied from the version so every search query can filter by owner directly.
+  // Vectors travel as text '[0.1,0.2,...]' and are cast to pgvector's type.
+  await client.query(
+    `INSERT INTO chunks (version_id, user_id, page_number, chunk_index, heading, kind, content, embedding)
+     SELECT $1, v.user_id, c.page, c.idx, c.heading, c.kind, c.content, c.embedding::vector
+       FROM document_versions v,
+            unnest($2::int[], $3::int[], $4::text[], $5::text[], $6::text[], $7::text[])
+              AS c(page, idx, heading, kind, content, embedding)
+      WHERE v.id = $1`,
+    [
+      versionId,
+      chunks.map((c) => c.pageNumber),
+      chunks.map((_, i) => i),
+      chunks.map((c) => c.heading),
+      chunks.map((c) => c.kind),
+      chunks.map((c) => c.content),
+      vectors.map(toPgVector),
+    ],
+  );
+}
+
+/**
+ * Saves pages + chunks and makes this version the one search uses, in ONE
+ * transaction: nobody can ever see a version that is "ready" but missing chunks,
+ * or answers coming from a mix of old and new versions.
+ */
+async function activate(versionId: string, pages: string[], index: Index): Promise<void> {
+  await inTransaction(async (client) => {
     // unnest() turns two arrays into rows: (1, text1), (2, text2), …
     await client.query(
       `INSERT INTO pages (version_id, page_number, text)
        SELECT $1, n, t FROM unnest($2::int[], $3::text[]) AS p(n, t)`,
       [versionId, pages.map((_, i) => i + 1), pages],
     );
-    // The chunks that search will use. user_id is copied from the version so
-    // every search query can filter by owner directly.
-    await client.query(
-      `INSERT INTO chunks (version_id, user_id, page_number, chunk_index, heading, kind, content)
-       SELECT $1, v.user_id, c.page, c.idx, c.heading, c.kind, c.content
-         FROM document_versions v,
-              unnest($2::int[], $3::int[], $4::text[], $5::text[], $6::text[])
-                AS c(page, idx, heading, kind, content)
-        WHERE v.id = $1`,
-      [
-        versionId,
-        chunks.map((c) => c.pageNumber),
-        chunks.map((_, i) => i),
-        chunks.map((c) => c.heading),
-        chunks.map((c) => c.kind),
-        chunks.map((c) => c.content),
-      ],
-    );
+    await insertChunks(client, versionId, index);
     await client.query(
       `UPDATE document_versions
-          SET status = 'ready', page_count = $2, ready_at = now(), error = NULL
+          SET status = 'ready', page_count = $2, ready_at = now(), error = NULL, embedding_model = $3
         WHERE id = $1`,
-      [versionId, pages.length],
+      [versionId, pages.length, EMBEDDING_MODEL],
     );
     await client.query(
       `UPDATE documents SET active_version_id = $1
         WHERE id = (SELECT document_id FROM document_versions WHERE id = $1)`,
       [versionId],
     );
+  });
+}
+
+/**
+ * Rebuilds the chunks + embeddings of a ready version from its stored page text
+ * (we keep text, not the original file). Used when the chunker or the embedding
+ * model changes. Old chunks are swapped for new ones in one transaction.
+ */
+export async function reindexVersion(versionId: string): Promise<number> {
+  const { rows } = await pool.query(
+    "SELECT text FROM pages WHERE version_id = $1 ORDER BY page_number",
+    [versionId],
+  );
+  const index = await buildIndex(versionId, rows.map((r) => r.text as string));
+  await inTransaction(async (client) => {
+    await client.query("DELETE FROM chunks WHERE version_id = $1", [versionId]);
+    await insertChunks(client, versionId, index);
+    await client.query("UPDATE document_versions SET embedding_model = $2 WHERE id = $1", [
+      versionId,
+      EMBEDDING_MODEL,
+    ]);
+  });
+  return index.chunks.length;
+}
+
+async function inTransaction(work: (client: pg.PoolClient) => Promise<void>): Promise<void> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await work(client);
     await client.query("COMMIT");
   } catch (err) {
     await client.query("ROLLBACK");

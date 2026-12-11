@@ -10,6 +10,8 @@
     "migrate": "tsx src/migrate.ts",
     "db:check": "tsx src/db-check.ts",
     "samples": "tsx scripts/make-samples.ts",
+    "embed:demo": "tsx scripts/embed-demo.ts",
+    "reindex": "tsx scripts/reindex.ts",
     "test": "tsx --test src/**/*.test.ts"
   },
   "dependencies": {
