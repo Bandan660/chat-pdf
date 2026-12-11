@@ -60,3 +60,23 @@ export type DocumentItem = {
   error: string | null;
   pageCount: number | null;
 };
+
+export type ChatSource = {
+  number: number;
+  documentId: string;
+  documentTitle: string;
+  versionNumber: number;
+  pageNumber: number;
+  heading: string | null;
+  excerpt: string;
+};
+
+export type ChatMessage = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  /** Assistant only: false when the app declined (not found in the documents). */
+  answered: boolean | null;
+  createdAt: string;
+  sources: ChatSource[];
+};

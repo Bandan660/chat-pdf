@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api, ApiError, type User } from "@/lib/api";
 import { Documents } from "@/components/Documents";
+import { Chat } from "@/components/Chat";
 
 export default function Home() {
   const router = useRouter();
@@ -45,8 +46,10 @@ export default function Home() {
           </button>
         </div>
       </header>
-      <main className="mx-auto max-w-3xl p-8">
+      {/* Documents on the left, chat on the right (stacked on small screens). */}
+      <main className="mx-auto grid max-w-7xl gap-6 p-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <Documents />
+        <Chat />
       </main>
     </div>
   );
