@@ -30,4 +30,33 @@ export async function api<T>(path: string, options: { method?: string; body?: un
   return data as T;
 }
 
+/** Sends a file as multipart/form-data (the browser sets the right header itself). */
+export async function apiUpload<T>(path: string, file: File): Promise<T> {
+  const form = new FormData();
+  form.append("file", file);
+  let res: Response;
+  try {
+    res = await fetch(`/api${path}`, { method: "POST", body: form });
+  } catch {
+    throw new ApiError("Upload failed. Check your connection.", 0);
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(data.error ?? "Upload failed.", res.status);
+  return data as T;
+}
+
 export type User = { id: string; email: string };
+
+export type DocumentStatus = "processing" | "ready" | "failed";
+
+export type DocumentItem = {
+  id: string;
+  title: string;
+  createdAt: string;
+  versionNumber: number;
+  filename: string;
+  sizeBytes: number;
+  status: DocumentStatus;
+  error: string | null;
+  pageCount: number | null;
+};

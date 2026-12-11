@@ -5,6 +5,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api, ApiError, type User } from "@/lib/api";
+import { Documents } from "@/components/Documents";
 
 export default function Home() {
   const router = useRouter();
@@ -45,8 +46,7 @@ export default function Home() {
         </div>
       </header>
       <main className="mx-auto max-w-3xl p-8">
-        <h1 className="text-2xl font-semibold text-zinc-900">Your documents</h1>
-        <p className="mt-2 text-zinc-600">Uploading comes in the next step.</p>
+        <Documents />
       </main>
     </div>
   );

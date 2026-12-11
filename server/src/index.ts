@@ -4,6 +4,9 @@ import cors from "cors";
 import cookieParser from "cookie-parser";
 import { config } from "./config.js"; // loads .env and checks required settings
 import { authRouter } from "./auth/routes.js";
+import { documentsRouter } from "./documents/routes.js";
+import { recoverInterruptedProcessing } from "./documents/ingest.js";
+import { UserError } from "./errors.js";
 
 const app = express();
 
@@ -29,6 +32,9 @@ app.get("/api/health", (_req, res) => {
 // Sign up / log in / log out / who am I.
 app.use("/api/auth", authRouter);
 
+// Upload and list documents (every route inside requires login).
+app.use("/api/documents", documentsRouter);
+
 // Unknown API route.
 app.use("/api", (_req, res) => {
   res.status(404).json({ error: "Not found." });
@@ -37,10 +43,17 @@ app.use("/api", (_req, res) => {
 // Error handler: any crash inside a route ends up here. We log the details on
 // the server but send the user a generic message (internals can leak secrets).
 app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
+  if (err instanceof UserError) {
+    res.status(err.status).json({ error: err.message });
+    return;
+  }
   console.error(err);
   res.status(500).json({ error: "Something went wrong. Please try again." });
 });
 
 app.listen(config.port, () => {
   console.log(`Server running on http://localhost:${config.port}`);
+  // Uploads that were mid-processing when the server stopped can't resume
+  // (we don't keep the files), so mark them failed with a clear message.
+  recoverInterruptedProcessing().catch((err) => console.error("Recovery failed:", err));
 });
