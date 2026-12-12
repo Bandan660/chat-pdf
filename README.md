@@ -2,7 +2,7 @@
 
 Sign up, upload PDFs or text files, and ask questions. Answers come only from your own documents, every claim cites the document, version and page, and when the documents don't contain the answer the app says so instead of guessing.
 
-**Live demo:** _add the Render URL here after deploying_. It runs on free hosting: the first request after 15 idle minutes takes about a minute while the servers wake up.
+**Live demo:** https://chat-docs-web.onrender.com. It runs on free hosting: the first request after 15 idle minutes takes about a minute while the servers wake up.
 
 **Stack:** Next.js 16 + Tailwind CSS (frontend) · Express 5 (backend) · TypeScript throughout · Postgres + pgvector on Neon · Gemini API free tier (embeddings and answers).
 
