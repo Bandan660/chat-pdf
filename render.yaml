@@ -1,0 +1,38 @@
+# Render "Blueprint": describes both services so Render can create them in one go
+# (Dashboard → New → Blueprint → pick this repo). Values marked `sync: false` are
+# secrets or addresses you type into Render's dashboard; they never live in git.
+services:
+  # Backend: Express API. Talks to Neon (database) and Gemini (AI).
+  - type: web
+    name: chat-docs-api
+    runtime: node
+    plan: free
+    # --include=dev: TypeScript and tsx are dev tools but are needed to build and migrate.
+    # Migrations run on every deploy; each SQL file is applied only once.
+    buildCommand: npm ci --include=dev && npm run build -w server && npm run migrate -w server
+    startCommand: npm run start -w server
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production # turns on HTTPS-only cookies and trusts Render's proxy
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: WEB_ORIGIN
+        sync: false # the frontend's address, e.g. https://chat-docs-web.onrender.com
+
+  # Frontend: Next.js. The browser only talks to this one; it forwards /api/* to the backend.
+  - type: web
+    name: chat-docs-web
+    runtime: node
+    plan: free
+    buildCommand: npm ci --include=dev && npm run build -w web
+    startCommand: npm run start -w web
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: BACKEND_URL
+        sync: false # the backend's address, e.g. https://chat-docs-api.onrender.com
